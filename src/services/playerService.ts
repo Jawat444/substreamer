@@ -24,6 +24,8 @@ import { backgroundPlaybackPromptStore } from '../store/backgroundPlaybackPrompt
 import { playbackToastStore } from '../store/playbackToastStore';
 import { playerStore } from '../store/playerStore';
 import { appStateStore } from '../store/appStateStore';
+import { connectivityStore } from '../store/connectivityStore';
+import { offlineModeStore } from '../store/offlineModeStore';
 import { equalizerSettingsStore, EQ_CUSTOM_PRESET_LABEL } from '../store/equalizerSettingsStore';
 import { sleepTimerStore } from '../store/sleepTimerStore';
 import { shuffleArray } from '../utils/arrayHelpers';
@@ -42,6 +44,8 @@ import {
 } from './queuePersistenceService';
 import {
   ensureCoverArtAuth,
+  getSimilarSongs,
+  getSimilarSongs2,
   type Child,
 } from './subsonicService';
 import {
@@ -88,6 +92,121 @@ const trackPlaylistMap = new Map<string, string>();
 let hydrationPromise: Promise<void> | null = null;
 /** Pending resume position from a persisted-queue restore, consumed by hydrate. */
 let pendingResumePosition: { trackId: string; position: number } | null = null;
+
+const MAX_PLAYED_HISTORY = 500;
+const AUTOPLAY_FETCH_COUNT = 20;
+const AUTOPLAY_BATCH_SIZE = 10;
+
+const playedTrackIds = new Set<string>();
+let queueGeneration = 0;
+let autoplayInFlight: Promise<void> | null = null;
+let resumeAfterAutoplay = false;
+
+function recordPlayedTrack(id: string): void {
+  if (playedTrackIds.has(id)) {
+    playedTrackIds.delete(id);
+  } else if (playedTrackIds.size >= MAX_PLAYED_HISTORY) {
+    playedTrackIds.delete(playedTrackIds.values().next().value!);
+  }
+  playedTrackIds.add(id);
+}
+
+function filterAutoplayCandidates(
+  tracks: Child[],
+  excludeIds: ReadonlySet<string>,
+  limit: number,
+): Child[] {
+  const seen = new Set<string>(excludeIds);
+  const result: Child[] = [];
+  for (const track of tracks) {
+    if (!track?.id || seen.has(track.id)) continue;
+    seen.add(track.id);
+    result.push(track);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+function canRunAutoplay(): boolean {
+  const { autoplayEnabled, repeatMode } = playbackSettingsStore.getState();
+  if (!autoplayEnabled || repeatMode !== 'off') return false;
+  if (offlineModeStore.getState().offlineMode) return false;
+  const { hasConnection, isServerReachable } = connectivityStore.getState();
+  if (!hasConnection || !isServerReachable) return false;
+  return currentChildQueue.length > 0;
+}
+
+async function maybeExtendQueueWithAutoplay(
+  seedIndex: number,
+  resumeOnEnd: boolean,
+): Promise<void> {
+  if (!canRunAutoplay()) return;
+  if (autoplayInFlight) {
+    if (resumeOnEnd) resumeAfterAutoplay = true;
+    return;
+  }
+
+  const generation = queueGeneration;
+  resumeAfterAutoplay = resumeOnEnd;
+
+  let task: Promise<void> | undefined;
+  task = (async () => {
+    try {
+      const seed = currentChildQueue[Math.min(Math.max(seedIndex, 0), currentChildQueue.length - 1)];
+
+      const excludeIds = new Set<string>(playedTrackIds);
+      for (const child of currentChildQueue) {
+        excludeIds.add(child.id);
+      }
+
+      const songSimilar = await getSimilarSongs(seed.id, AUTOPLAY_FETCH_COUNT);
+      if (generation !== queueGeneration || !canRunAutoplay()) return;
+      let candidates = filterAutoplayCandidates(songSimilar, excludeIds, AUTOPLAY_BATCH_SIZE);
+
+      if (candidates.length === 0 && seed.artistId) {
+        const artistSimilar = await getSimilarSongs2(seed.artistId, AUTOPLAY_FETCH_COUNT);
+        if (generation !== queueGeneration || !canRunAutoplay()) return;
+        candidates = filterAutoplayCandidates(artistSimilar, excludeIds, AUTOPLAY_BATCH_SIZE);
+      }
+      if (candidates.length === 0) return;
+
+      await waitForTrackMapsReady();
+      await ensureCoverArtAuth();
+
+      const { rnTracks, filteredQueue: playable } = await buildPlayableQueue(candidates);
+      if (generation !== queueGeneration || !canRunAutoplay() || rnTracks.length === 0) {
+        return;
+      }
+
+      const insertStartIndex = currentChildQueue.length;
+      await tp.addToQueue(rnTracks);
+      if (generation !== queueGeneration) return;
+
+      for (const child of playable) {
+        playerStore.getState().addQueueFormat(child.id, stampQueueFormat(child));
+      }
+
+      currentChildQueue = [...currentChildQueue, ...playable];
+      playerStore.getState().setQueue(currentChildQueue);
+      persistQueue(currentChildQueue, playerStore.getState().currentTrackIndex ?? 0);
+
+      if (resumeAfterAutoplay || tp.getState() === 'ended') {
+        await tp.skipToIndex(insertStartIndex);
+        await tp.play();
+      }
+    } catch {
+      /* Autoplay is best-effort and must not surface failure toasts */
+    } finally {
+      if (autoplayInFlight === task) {
+        autoplayInFlight = null;
+        resumeAfterAutoplay = false;
+      }
+    }
+  })();
+
+  autoplayInFlight = task;
+  await task;
+}
 
 /* --- Playback-report scrobble guard: exactly one report per playthrough.
  * `activeScrobbleIndex` = the track whose current play the guard tracks;
@@ -179,6 +298,7 @@ export async function initPlayer(): Promise<void> {
       reportPlay(activeScrobbleIndex);
     }
     if (track?.id) {
+      recordPlayedTrack(track.id);
       const child = currentChildQueue.find((c) => c.id === track.id) ?? null;
       playerStore.getState().setCurrentTrack(child, index ?? null);
       if (child) sendNowPlaying(child, trackPlaylistMap.get(child.id));
@@ -192,6 +312,14 @@ export async function initPlayer(): Promise<void> {
     activeScrobbleDone = false;
     lastMilestoneValue = 0;
     refreshTrackSource();
+    if (
+      index != null &&
+      index >= 0 &&
+      currentChildQueue.length > 0 &&
+      index >= currentChildQueue.length - 1
+    ) {
+      void maybeExtendQueueWithAutoplay(index, false);
+    }
   });
 
   // --- Playback source (local / cached / streaming) → store. No dedicated
@@ -233,6 +361,7 @@ export async function initPlayer(): Promise<void> {
     if (endDuration > 0) {
       playerStore.getState().setProgress(endDuration, endDuration, endDuration);
     }
+    void maybeExtendQueueWithAutoplay(currentChildQueue.length - 1, true);
   });
 
   // --- Sleep timer → store. RNQP emits only on arm/clear/convert/fire, so a
@@ -491,6 +620,9 @@ export async function playTrack(
   sourcePlaylistId?: string | null,
 ): Promise<void> {
   await awaitHydration();
+  queueGeneration++;
+  autoplayInFlight = null;
+  resumeAfterAutoplay = false;
   maybePromptFireBackgroundPlayback();
   pendingResumePosition = null;
   playerStore.getState().setQueueLoading(true);
@@ -522,6 +654,7 @@ export async function playTrack(
     // Translate the tapped track onto the filtered queue; fall back to 0.
     let startIndex = filteredQueue.findIndex((c) => c.id === track.id);
     if (startIndex === -1) startIndex = 0;
+    recordPlayedTrack(filteredQueue[startIndex].id);
 
     await tp.setQueue(rnTracks, startIndex);
     await tp.play();
@@ -743,6 +876,10 @@ export function clearSleepTimer(): void {
 
 /** Internal clear-state helper (does not await hydration — hydrate calls it). */
 async function clearPlayerStateInternal(): Promise<void> {
+  queueGeneration++;
+  autoplayInFlight = null;
+  resumeAfterAutoplay = false;
+  playedTrackIds.clear();
   pendingResumePosition = null;
   currentChildQueue = [];
   trackPlaylistMap.clear();

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { BottomChrome } from '../components/BottomChrome';
 import { GradientBackground } from '../components/GradientBackground';
+import { AutoplayCard } from '../components/settings/AutoplayCard';
 import { BackgroundPlaybackCard } from '../components/settings/BackgroundPlaybackCard';
 import { DownloadingCard } from '../components/settings/DownloadingCard';
 import { EqualizerCard } from '../components/settings/EqualizerCard';
@@ -47,6 +48,7 @@ export function SettingsPlaybackScreen() {
   const playbackMode = playbackSettingsStore((s) => s.playbackMode);
   const crossfadeDurationMs = playbackSettingsStore((s) => s.crossfadeDurationMs);
   const replayGainMode = playbackSettingsStore((s) => s.replayGainMode);
+  const autoplayEnabled = playbackSettingsStore((s) => s.autoplayEnabled);
 
   const isDefault =
     maxBitRate === null &&
@@ -63,7 +65,8 @@ export function SettingsPlaybackScreen() {
     lookaheadCount === 3 &&
     playbackMode === 'gapless' &&
     crossfadeDurationMs === 5000 &&
-    replayGainMode === 'off';
+    replayGainMode === 'off' &&
+    !autoplayEnabled;
 
   const handleResetDefaults = useCallback(() => {
     confirm({
@@ -88,6 +91,7 @@ export function SettingsPlaybackScreen() {
         s.setPlaybackMode('gapless');
         s.setCrossfadeDurationMs(5000);
         s.setReplayGainMode('off');
+        s.setAutoplayEnabled(false);
         updateRemoteCapabilities();
         void applyLookaheadCacheConfig();
         void applyPlaybackMode();
@@ -109,6 +113,7 @@ export function SettingsPlaybackScreen() {
           <EqualizerCard />
           <ReplayGainCard />
           <PlaybackModeCard />
+          <AutoplayCard />
           <LookaheadCacheCard />
           <PlayerControlsCard />
           <SkipIntervalsCard />

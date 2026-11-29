@@ -1161,5 +1161,8 @@
   "routePinOrPassword": "PIN or password",
   "routeAirplayBluetooth": "AirPlay & Bluetooth",
   "routeOpenSystemPicker": "Open system picker",
-  "routeOpenSystemPickerA11y": "Open AirPlay and Bluetooth device picker"
+  "routeOpenSystemPickerA11y": "Open AirPlay and Bluetooth device picker",
+  "autoplay": "Autoplay",
+  "autoplayEnable": "Continue with similar songs",
+  "autoplayHint": "Automatically add similar songs when your queue reaches the end."
 }

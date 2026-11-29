@@ -181,6 +181,8 @@ export interface PlaybackSettingsState {
 
   /** ReplayGain loudness normalisation: off / track / album. */
   replayGainMode: ReplayGainModeSetting;
+  /** Automatically extend the queue with similar songs near the end. */
+  autoplayEnabled: boolean;
 
   setMaxBitRate: (bitRate: MaxBitRate) => void;
   setStreamFormat: (format: StreamFormat) => void;
@@ -202,6 +204,7 @@ export interface PlaybackSettingsState {
   setPlaybackMode: (mode: PlaybackModeSetting) => void;
   setCrossfadeDurationMs: (ms: CrossfadeDurationMs) => void;
   setReplayGainMode: (mode: ReplayGainModeSetting) => void;
+  setAutoplayEnabled: (enabled: boolean) => void;
 }
 
 const PERSIST_KEY = 'substreamer-playback-settings';
@@ -247,6 +250,7 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
       playbackMode: 'gapless',
       crossfadeDurationMs: 5000,
       replayGainMode: 'off',
+      autoplayEnabled: false,
 
       setMaxBitRate: (maxBitRate) => set({ maxBitRate }),
       setStreamFormat: (streamFormat) => set({ streamFormat: normalizeFormat(streamFormat) }),
@@ -268,6 +272,7 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
       setPlaybackMode: (playbackMode) => set({ playbackMode }),
       setCrossfadeDurationMs: (crossfadeDurationMs) => set({ crossfadeDurationMs }),
       setReplayGainMode: (replayGainMode) => set({ replayGainMode }),
+      setAutoplayEnabled: (autoplayEnabled) => set({ autoplayEnabled }),
     }),
     {
       name: PERSIST_KEY,
@@ -295,6 +300,7 @@ export const playbackSettingsStore = create<PlaybackSettingsState>()(
         playbackMode: state.playbackMode,
         crossfadeDurationMs: state.crossfadeDurationMs,
         replayGainMode: state.replayGainMode,
+        autoplayEnabled: state.autoplayEnabled,
       }),
     }
   )

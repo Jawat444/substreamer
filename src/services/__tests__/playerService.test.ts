@@ -140,7 +140,11 @@ import {
   resetEqualizer,
   saveEqualizerPreset,
   deleteEqualizerPreset,
+  setSleepTimer,
+  setSleepTimerToTrackEnd,
+  clearSleepTimer,
 } from '../playerService';
+import { sleepTimerStore } from '../../store/sleepTimerStore';
 import { equalizerSettingsStore, EQ_CUSTOM_PRESET_LABEL } from '../../store/equalizerSettingsStore';
 
 // The global __mocks__/react-native-queue-player.js exposes the shared player
@@ -1036,5 +1040,35 @@ describe('equalizer wrappers', () => {
     expect(equalizerSettingsStore.getState().presetName).toBe('Mine');
     await deleteEqualizerPreset('Mine');
     expect(mockEq.deleteCustomPreset).toHaveBeenCalledWith('Mine');
+  });
+});
+
+
+describe('sleep timer wrappers and event handling', () => {
+  it('delegates setSleepTimer, setSleepTimerToTrackEnd, and clearSleepTimer to RNQP', () => {
+    setSleepTimer(300);
+    expect(mockTP.setSleepTimer).toHaveBeenCalledWith(300);
+
+    setSleepTimerToTrackEnd();
+    expect(mockTP.setSleepTimerToTrackEnd).toHaveBeenCalled();
+
+    clearSleepTimer();
+    expect(mockTP.clearSleepTimer).toHaveBeenCalled();
+  });
+
+  it('syncs sleepTimerStore on timed, end-of-track, and cleared sleepTimer events', () => {
+    const endsAtEpochMs = Date.now() + 60_000;
+    emit('sleepTimer', { active: true, endOfTrack: false, endsAtEpochMs });
+    expect(sleepTimerStore.getState().endTime).toBeCloseTo(endsAtEpochMs / 1000, 3);
+    expect(sleepTimerStore.getState().endOfTrack).toBe(false);
+    expect(sleepTimerStore.getState().remaining).not.toBeNull();
+
+    emit('sleepTimer', { active: true, endOfTrack: true, endsAtEpochMs: null });
+    expect(sleepTimerStore.getState().endOfTrack).toBe(true);
+    expect(sleepTimerStore.getState().remaining).toBeNull();
+
+    emit('sleepTimer', { active: false, endOfTrack: false });
+    expect(sleepTimerStore.getState().endTime).toBeNull();
+    expect(sleepTimerStore.getState().remaining).toBeNull();
   });
 });

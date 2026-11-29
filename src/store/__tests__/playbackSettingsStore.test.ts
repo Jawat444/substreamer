@@ -17,6 +17,7 @@ beforeEach(() => {
     skipForwardInterval: 30,
     remoteControlMode: 'skip-track',
     artistPlayMode: 'topSongs',
+    autoplayEnabled: false,
   });
 });
 
@@ -96,6 +97,20 @@ describe('playbackSettingsStore', () => {
     playbackSettingsStore.getState().setArtistPlayMode('allSongs');
     playbackSettingsStore.getState().setArtistPlayMode('topSongs');
     expect(playbackSettingsStore.getState().artistPlayMode).toBe('topSongs');
+  });
+
+  it('setAutoplayEnabled toggles autoplayEnabled and includes it in partialize', () => {
+    expect(playbackSettingsStore.getState().autoplayEnabled).toBe(false);
+    playbackSettingsStore.getState().setAutoplayEnabled(true);
+    expect(playbackSettingsStore.getState().autoplayEnabled).toBe(true);
+
+    const partialize = playbackSettingsStore.persist.getOptions().partialize;
+    expect(partialize?.(playbackSettingsStore.getState())).toMatchObject({
+      autoplayEnabled: true,
+    });
+
+    playbackSettingsStore.getState().setAutoplayEnabled(false);
+    expect(playbackSettingsStore.getState().autoplayEnabled).toBe(false);
   });
 
   it('defaults for skip interval fields', () => {
